@@ -5867,21 +5867,40 @@ function renderMimoSignals(signals, updated) {
   if(!signals.length) { body.innerHTML = '<div class="empty" style="padding:20px;">오늘 전환 신호가 없습니다</div>'; return; }
   const isKR = (tk) => (tk||'').endsWith('.KS') || (tk||'').endsWith('.KQ');
   const fmtP = (tk,v) => v==null ? '—' : (isKR(tk) ? '₩'+Math.round(v).toLocaleString() : '$'+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
-  const card = (s) => `<div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-      <div><div style="font-weight:800;color:#1d4ed8;">${s.ticker}</div><div style="font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;">${s.name||''}</div></div>
-      <div style="text-align:right;"><div style="font-weight:700;">${fmtP(s.ticker,s.price)}</div><div style="font-size:10px;color:var(--sub);">${s.line_type||''} ${fmtP(s.ticker,s.line)}</div></div>
+  const scoreBadge = (sc) => {
+    if(sc==null || isNaN(sc)) return '<span style="font-size:10px;color:var(--sub);">점수 —</span>';
+    const r = Math.round(sc);
+    const col = r>=70?'#15803d':r>=55?'#2563eb':r>=40?'#ca8a04':'#64748b';
+    const bg  = r>=70?'#dcfce7':r>=55?'#dbeafe':r>=40?'#fef9c3':'#f1f5f9';
+    return `<span style="font-size:11px;font-weight:800;color:${col};background:${bg};padding:2px 7px;border-radius:999px;">종합 ${r}</span>`;
+  };
+  const card = (s, rank) => {
+    const medal = rank<=3 ? ['🥇','🥈','🥉'][rank-1] : `<span style="color:var(--sub);">#${rank}</span>`;
+    return `<div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:10px;">
+      <div style="font-weight:800;font-size:15px;min-width:30px;text-align:center;">${medal}</div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-weight:800;color:#1d4ed8;">${s.ticker}</div>
+        <div style="font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.name||''}</div>
+      </div>
+      <div style="text-align:right;white-space:nowrap;">
+        <div style="margin-bottom:3px;">${scoreBadge(s.total_score)}</div>
+        <div style="font-weight:700;font-size:13px;">${fmtP(s.ticker,s.price)}</div>
+        <div style="font-size:10px;color:var(--sub);">${s.line_type||''} ${fmtP(s.ticker,s.line)}</div>
+      </div>
     </div>`;
-  const buys = signals.filter(s=>s.signal==='Buy');
-  const sells = signals.filter(s=>s.signal==='Sell');
+  };
+  const rankSort = arr => [...arr].sort((a,b)=>(b.total_score==null?-1:b.total_score)-(a.total_score==null?-1:a.total_score));
+  const buys = rankSort(signals.filter(s=>s.signal==='Buy'));
+  const sells = rankSort(signals.filter(s=>s.signal==='Sell'));
   body.innerHTML = `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;" id="ms-grid">
       <div>
-        <div style="font-size:13px;font-weight:800;color:#15803d;margin-bottom:8px;">🔵 매수 전환 (${buys.length})</div>
-        <div style="display:flex;flex-direction:column;gap:8px;">${buys.length?buys.map(card).join(''):'<div class="empty" style="padding:12px;">없음</div>'}</div>
+        <div style="font-size:13px;font-weight:800;color:#15803d;margin-bottom:8px;">🔵 매수 전환 (${buys.length}) <span style="font-weight:400;font-size:10px;color:var(--sub);">· 종합점수 순위</span></div>
+        <div style="display:flex;flex-direction:column;gap:8px;">${buys.length?buys.map((s,i)=>card(s,i+1)).join(''):'<div class="empty" style="padding:12px;">없음</div>'}</div>
       </div>
       <div>
-        <div style="font-size:13px;font-weight:800;color:#dc2626;margin-bottom:8px;">🔴 매도 전환 (${sells.length})</div>
-        <div style="display:flex;flex-direction:column;gap:8px;">${sells.length?sells.map(card).join(''):'<div class="empty" style="padding:12px;">없음</div>'}</div>
+        <div style="font-size:13px;font-weight:800;color:#dc2626;margin-bottom:8px;">🔴 매도 전환 (${sells.length}) <span style="font-weight:400;font-size:10px;color:var(--sub);">· 종합점수 순위</span></div>
+        <div style="display:flex;flex-direction:column;gap:8px;">${sells.length?sells.map((s,i)=>card(s,i+1)).join(''):'<div class="empty" style="padding:12px;">없음</div>'}</div>
       </div>
     </div>`;
 }
