@@ -5059,10 +5059,12 @@ scheduler.add_job(
     replace_existing=True,
     misfire_grace_time=3600
 )
-# 미국 스크리닝 + 텐배거 + 정리 + 알림 — KST 04:00 (UTC 19:00)
+# 미국 스크리닝 + 텐배거 + 정리 + 알림 — KST 07:00 (UTC 22:00, 미국장 마감 후)
+# ⚠️ 반드시 미국장 마감(ET16:00=겨울UTC21:00/여름UTC20:00) 이후여야 '당일 종가'로 계산됨.
+#    장중에 돌리면 마지막 완성 일봉이 전 거래일이라 MIMO 신호 날짜가 하루 밀림.
 scheduler.add_job(
     run_us_screening_job,
-    CronTrigger(hour=19, minute=0, timezone=pytz.utc),  # UTC 19:00 = KST 04:00
+    CronTrigger(hour=22, minute=0, timezone=pytz.utc),  # UTC 22:00 = KST 07:00 (마감 후 당일 종가)
     id="daily_screening_us",
     replace_existing=True,
     misfire_grace_time=3600
@@ -5077,7 +5079,7 @@ scheduler.add_job(
 )
 scheduler.add_job(
     _run_momentum_job,
-    CronTrigger(hour=20, minute=30, timezone=pytz.utc),  # UTC 20:30 = KST 05:30 (미국 스크리닝 04:00 충분히 후)
+    CronTrigger(hour=22, minute=45, timezone=pytz.utc),  # UTC 22:45 = KST 07:45 (미국 스크리닝 07:00 후)
     id="momentum_screening",
     replace_existing=True,
     misfire_grace_time=3600
@@ -5106,10 +5108,10 @@ scheduler.add_job(
     replace_existing=True,
     misfire_grace_time=3600
 )
-# 매일 KST 06:30 (UTC 21:30) — 더블 컨펌 자동 기록 (스크리닝 04:00 + 모멘텀 05:30 완료 후)
+# 매일 KST 08:15 (UTC 23:15) — 더블 컨펌 자동 기록 (US 스크리닝 07:00 + 모멘텀 07:45 완료 후)
 scheduler.add_job(
     _run_double_confirm_job,
-    CronTrigger(hour=21, minute=30, timezone=pytz.utc),
+    CronTrigger(hour=23, minute=15, timezone=pytz.utc),
     id="double_confirm_screening",
     replace_existing=True,
     misfire_grace_time=3600
