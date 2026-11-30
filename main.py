@@ -429,6 +429,21 @@ def init_db():
             screened_at TIMESTAMP DEFAULT NOW()
         );
 
+        -- MIMO 신호 누적 로그 (성과 추적용 — 절대 삭제 안 함, 날짜별 축적)
+        CREATE TABLE IF NOT EXISTS mimo_signal_log (
+            ticker          TEXT,
+            name            TEXT,
+            market          TEXT,
+            signal          TEXT,       -- Buy / Sell
+            signal_date     DATE,
+            price_at_signal FLOAT,      -- 신호 당시 가격 (성과 기준점)
+            total_score     INT,        -- 신호 당시 종합점수
+            logged_at       TIMESTAMP DEFAULT NOW(),
+            UNIQUE(ticker, signal_date, signal)
+        );
+        CREATE INDEX IF NOT EXISTS idx_msl_date   ON mimo_signal_log(signal_date DESC);
+        CREATE INDEX IF NOT EXISTS idx_msl_signal ON mimo_signal_log(signal);
+
         -- ──────────────────────────────────────────────
         -- 환율 캐시
         -- ──────────────────────────────────────────────
@@ -3359,8 +3374,12 @@ def run_mimo_screening_job():
                            ON CONFLICT (ticker) DO UPDATE SET signal=EXCLUDED.signal, signal_date=EXCLUDED.signal_date,
                              price=EXCLUDED.price, line=EXCLUDED.line, line_type=EXCLUDED.line_type,
                              total_score=EXCLUDED.total_score, screened_at=NOW()""", r)
+            # 성과 추적용 누적 로그 — 같은 종목·같은날·같은신호는 1회만 (덮어쓰지 않음)
+            cur.execute("""INSERT INTO mimo_signal_log (ticker,name,market,signal,signal_date,price_at_signal,total_score)
+                           VALUES (%(ticker)s,%(name)s,%(market)s,%(mimo_signal)s,%(mimo_signal_date)s,%(price)s,%(total_score)s)
+                           ON CONFLICT (ticker, signal_date, signal) DO NOTHING""", r)
         conn.commit(); cur.close(); conn.close()
-        logger.info(f"[MIMO] 당일 전환 {len(rows)}개 추출 (전체 스크리닝 종목 · 재조회 없음)")
+        logger.info(f"[MIMO] 당일 전환 {len(rows)}개 추출 + 누적 로그 축적 (전체 스크리닝 종목 · 재조회 없음)")
     except Exception as e:
         logger.error(f"MIMO 추출 오류: {e}")
 
@@ -3389,6 +3408,52 @@ def mimo_screen_now(request: Request, background_tasks: BackgroundTasks):
     """수동 트리거 — 지금 바로 MIMO 전체 스크리닝 (새벽 배치 안 기다리고 테스트용)"""
     background_tasks.add_task(run_mimo_screening_job)
     return {"message": "MIMO 스크리닝 시작 — 1~2분 후 새로고침하세요"}
+
+@app.get("/api/mimo/track")
+@limiter.limit("30/minute")
+def get_mimo_track(request: Request):
+    """MIMO 성과 추적 — 과거 매수 신호가 '신호가 대비 현재가'로 실제 먹혔는지 검증.
+    현재가는 매일 갱신되는 screening_cache에서 조인 (yfinance 재조회 없음)."""
+    if not DATABASE_URL: return {"error": "DATABASE_URL 없음"}
+    try:
+        conn = get_conn(); cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute("""
+            SELECT l.ticker, l.name, l.market, l.signal_date, l.price_at_signal, l.total_score,
+                   (CURRENT_DATE - l.signal_date) AS days_held,
+                   sc.cur_price
+            FROM mimo_signal_log l
+            LEFT JOIN LATERAL (
+                SELECT price AS cur_price FROM screening_cache s
+                WHERE s.ticker = l.ticker ORDER BY screened_at DESC LIMIT 1
+            ) sc ON TRUE
+            WHERE l.signal = 'Buy'
+            ORDER BY l.signal_date DESC, l.total_score DESC NULLS LAST
+        """)
+        rows = [dict(r) for r in cur.fetchall()]; cur.close(); conn.close()
+        out = []; rets = []
+        for r in rows:
+            p0 = r.get('price_at_signal'); p1 = r.get('cur_price'); ret = None
+            if p0 and p1 and p0 > 0:
+                ret = round((p1/p0 - 1)*100, 2); rets.append(ret)
+            out.append({
+                "ticker": r['ticker'], "name": r['name'], "market": r['market'],
+                "signal_date": r['signal_date'].strftime('%Y-%m-%d') if r['signal_date'] else None,
+                "price_at_signal": p0, "cur_price": p1, "ret_pct": ret,
+                "days_held": r['days_held'], "total_score": r['total_score'],
+            })
+        n = len(rets); srt = sorted(rets)
+        summary = {
+            "count": len(out), "tracked": n,
+            "win_rate":   round(sum(1 for x in rets if x>0)/n*100, 1) if n else None,
+            "avg_ret":    round(sum(rets)/n, 2) if n else None,
+            "median_ret": srt[n//2] if n else None,
+            "best":       max(rets) if n else None,
+            "worst":      min(rets) if n else None,
+        }
+        return safe_json({"signals": out, "summary": summary})
+    except Exception as e:
+        logger.error(f"mimo track 오류: {e}")
+        return {"error": str(e)}
 
 @app.get("/api/liquidity")
 @limiter.limit("10/minute")
