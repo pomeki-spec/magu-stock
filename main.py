@@ -1829,9 +1829,9 @@ def run_kr_screening_job():
     logger.info(f"=== 한국 스크리닝 완료: {int((datetime.now()-start).total_seconds()//60)}분 ===")
 
 def run_us_screening_job():
-    """미국 스크리닝 + 텐배거 + 정리 + 알림 (KST 04:00)"""
+    """미국 스크리닝 + 텐배거 + 정리 + 알림 (KST 07:00, 미국장 마감 후)"""
     import time as _t
-    logger.info("=== 미국 스크리닝 시작 (KST 04:00) ===")
+    logger.info("=== 미국 스크리닝 시작 (KST 07:00) ===")
     start = datetime.now()
     sp500 = get_sp500_tickers()
     if sp500:
