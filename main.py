@@ -3410,48 +3410,82 @@ def mimo_screen_now(request: Request, background_tasks: BackgroundTasks):
     background_tasks.add_task(run_mimo_screening_job)
     return {"message": "MIMO 스크리닝 시작 — 1~2분 후 새로고침하세요"}
 
+def _agg_returns(rets):
+    """수익률 리스트 → 승률/평균/중앙값/최고/최저 집계."""
+    n = len(rets)
+    if not n: return {"win_rate": None, "avg_ret": None, "median_ret": None, "best": None, "worst": None}
+    srt = sorted(rets)
+    return {
+        "win_rate":   round(sum(1 for x in rets if x > 0)/n*100, 1),
+        "avg_ret":    round(sum(rets)/n, 2),
+        "median_ret": round(srt[n//2], 2),
+        "best":       round(max(rets), 2),
+        "worst":      round(min(rets), 2),
+    }
+
 @app.get("/api/mimo/track")
 @limiter.limit("30/minute")
 def get_mimo_track(request: Request):
-    """MIMO 성과 추적 — 과거 매수 신호가 '신호가 대비 현재가'로 실제 먹혔는지 검증.
-    현재가는 매일 갱신되는 screening_cache에서 조인 (yfinance 재조회 없음)."""
+    """MIMO 성과 추적 — 바이→셀 페어 매칭.
+    ① 완결 트레이드(Buy→Sell 실현 수익률) ② 보유 중(Buy 후 셀 대기, 현재가 평가손익).
+    종목별 시간순 신호를 상태머신으로 매칭. 현재가는 screening_cache 최신값(재조회 없음)."""
     if not DATABASE_URL: return {"error": "DATABASE_URL 없음"}
     try:
+        from collections import defaultdict
         conn = get_conn(); cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute("""
-            SELECT l.ticker, l.name, l.market, l.signal_date, l.price_at_signal, l.total_score,
-                   (CURRENT_DATE - l.signal_date) AS days_held,
-                   sc.cur_price
-            FROM mimo_signal_log l
-            LEFT JOIN LATERAL (
-                SELECT price AS cur_price FROM screening_cache s
-                WHERE s.ticker = l.ticker ORDER BY screened_at DESC LIMIT 1
-            ) sc ON TRUE
-            WHERE l.signal = 'Buy'
-            ORDER BY l.signal_date DESC, l.total_score DESC NULLS LAST
-        """)
+        # 종목별 최신 현재가
+        cur.execute("SELECT DISTINCT ON (ticker) ticker, price FROM screening_cache ORDER BY ticker, screened_at DESC")
+        cur_px = {r['ticker']: r['price'] for r in cur.fetchall()}
+        # 모든 신호 — 종목별 시간순 (Buy·Sell 모두)
+        cur.execute("""SELECT ticker, name, market, signal, signal_date, price_at_signal, total_score
+                       FROM mimo_signal_log ORDER BY ticker, signal_date ASC, signal ASC""")
         rows = [dict(r) for r in cur.fetchall()]; cur.close(); conn.close()
-        out = []; rets = []
-        for r in rows:
-            p0 = r.get('price_at_signal'); p1 = r.get('cur_price'); ret = None
-            if p0 and p1 and p0 > 0:
-                ret = round((p1/p0 - 1)*100, 2); rets.append(ret)
-            out.append({
-                "ticker": r['ticker'], "name": r['name'], "market": r['market'],
-                "signal_date": r['signal_date'].strftime('%Y-%m-%d') if r['signal_date'] else None,
-                "price_at_signal": p0, "cur_price": p1, "ret_pct": ret,
-                "days_held": r['days_held'], "total_score": r['total_score'],
-            })
-        n = len(rets); srt = sorted(rets)
-        summary = {
-            "count": len(out), "tracked": n,
-            "win_rate":   round(sum(1 for x in rets if x>0)/n*100, 1) if n else None,
-            "avg_ret":    round(sum(rets)/n, 2) if n else None,
-            "median_ret": srt[n//2] if n else None,
-            "best":       max(rets) if n else None,
-            "worst":      min(rets) if n else None,
-        }
-        return safe_json({"signals": out, "summary": summary})
+
+        seqs = defaultdict(list)
+        for r in rows: seqs[r['ticker']].append(r)
+
+        today = datetime.now().date()
+        closed = []; openpos = []
+        for tk, seq in seqs.items():
+            entry = None
+            for s in seq:
+                if s['signal'] == 'Buy':
+                    if entry is None: entry = s          # 신규 진입 (연속 Buy는 무시)
+                elif s['signal'] == 'Sell':
+                    if entry is not None:                # 보유 중 셀 → 완결 트레이드
+                        bp = entry['price_at_signal']; sp = s['price_at_signal']
+                        ret = round((sp/bp - 1)*100, 2) if (bp and sp and bp > 0) else None
+                        hold = (s['signal_date'] - entry['signal_date']).days
+                        closed.append({
+                            "ticker": tk, "name": entry.get('name'), "market": entry.get('market'),
+                            "buy_date": entry['signal_date'].strftime('%Y-%m-%d'),
+                            "sell_date": s['signal_date'].strftime('%Y-%m-%d'),
+                            "buy_price": bp, "sell_price": sp, "ret_pct": ret,
+                            "hold_days": hold, "total_score": entry.get('total_score'),
+                        })
+                        entry = None
+            if entry is not None:                        # 마지막 Buy 후 셀 없음 → 보유 중
+                bp = entry['price_at_signal']; cp = cur_px.get(tk)
+                ret = round((cp/bp - 1)*100, 2) if (bp and cp and bp > 0) else None
+                openpos.append({
+                    "ticker": tk, "name": entry.get('name'), "market": entry.get('market'),
+                    "buy_date": entry['signal_date'].strftime('%Y-%m-%d'),
+                    "buy_price": bp, "cur_price": cp, "ret_pct": ret,
+                    "days_held": (today - entry['signal_date']).days, "total_score": entry.get('total_score'),
+                })
+
+        closed.sort(key=lambda x: x['sell_date'], reverse=True)
+        openpos.sort(key=lambda x: x['buy_date'], reverse=True)
+        c_rets = [t['ret_pct'] for t in closed if t['ret_pct'] is not None]
+        o_rets = [t['ret_pct'] for t in openpos if t['ret_pct'] is not None]
+        c_holds = [t['hold_days'] for t in closed if t['hold_days'] is not None]
+
+        closed_sum = {"count": len(closed), "tracked": len(c_rets),
+                      "avg_hold": round(sum(c_holds)/len(c_holds), 1) if c_holds else None,
+                      **_agg_returns(c_rets)}
+        open_sum = {"count": len(openpos), "tracked": len(o_rets), **_agg_returns(o_rets)}
+        return safe_json({"closed": {"trades": closed, "summary": closed_sum},
+                          "open":   {"positions": openpos, "summary": open_sum}})
     except Exception as e:
         logger.error(f"mimo track 오류: {e}")
         return {"error": str(e)}

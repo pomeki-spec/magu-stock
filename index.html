@@ -1755,7 +1755,7 @@ button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;}
     <!-- MIMO 성과 추적 (신호 → 실제 결과 검증) -->
     <div class="card" style="margin-top:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-        <span class="section-title" style="margin-bottom:0;">📊 MIMO 성과 추적 <span style="font-size:11px;font-weight:400;color:var(--sub);">· 과거 매수 신호가 실제로 먹혔는지 직접 검증</span></span>
+        <span class="section-title" style="margin-bottom:0;">📊 MIMO 성과 추적 <span style="font-size:11px;font-weight:400;color:var(--sub);">· 바이→셀 완결 수익률 + 보유 중 평가손익</span></span>
         <button class="seg-btn" onclick="loadMimoTrack()" style="padding:4px 12px;font-size:12px;">🔄 새로고침</button>
       </div>
       <div id="mt-summary"></div>
@@ -5868,44 +5868,76 @@ async function loadMimoTrack() {
     const res = await fetch(`${API}/api/mimo/track`);
     const data = await res.json();
     if(data.error) { body.innerHTML = `<div class="empty" style="padding:20px;">❌ ${data.error}</div>`; return; }
-    renderMimoTrack(data.signals || [], data.summary || {});
+    renderMimoTrack(data.closed || {}, data.open || {});
   } catch(e) { body.innerHTML = '<div class="empty" style="padding:20px;">❌ 연결 실패</div>'; }
 }
 
-function renderMimoTrack(signals, sm) {
+function renderMimoTrack(closed, open) {
   const sumEl = document.getElementById('mt-summary');
   const body = document.getElementById('mt-body');
-  if(!signals.length) { sumEl.innerHTML=''; body.innerHTML='<div class="empty" style="padding:20px;">아직 기록된 신호가 없습니다 · 매일 새벽 배치가 신호를 자동으로 쌓습니다</div>'; return; }
-  const wr = sm.win_rate, av = sm.avg_ret;
-  const wrCol = wr==null?'#64748b':wr>=55?'#15803d':wr>=45?'#ca8a04':'#dc2626';
-  const avCol = av==null?'#64748b':av>0?'#15803d':'#dc2626';
+  const ct = closed.trades || [], cs = closed.summary || {};
+  const op = open.positions || [], os = open.summary || {};
+  if(!ct.length && !op.length) { sumEl.innerHTML=''; body.innerHTML='<div class="empty" style="padding:20px;">아직 기록된 신호가 없습니다 · 매일 아침 배치가 신호를 자동으로 쌓습니다</div>'; return; }
+
+  const isKR = (tk)=>(tk||'').endsWith('.KS')||(tk||'').endsWith('.KQ');
+  const fmtP=(tk,v)=>v==null?'—':(isKR(tk)?'₩'+Math.round(v).toLocaleString():'$'+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
   const stat = (label,val,col,sub) => `<div style="border:1px solid var(--border);border-radius:8px;padding:12px;text-align:center;">
       <div style="font-size:11px;color:var(--sub);">${label}</div>
       <div style="font-size:22px;font-weight:800;color:${col};">${val}</div>
       <div style="font-size:10px;color:var(--sub);">${sub||''}</div></div>`;
-  sumEl.innerHTML = `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;">
-    ${stat('승률', wr==null?'—':wr+'%', wrCol, (sm.tracked||0)+'개 추적')}
-    ${stat('평균 수익률', av==null?'—':(av>0?'+':'')+av+'%', avCol, '중앙값 '+(sm.median_ret==null?'—':sm.median_ret+'%'))}
-    ${stat('최고', sm.best==null?'—':'+'+sm.best+'%', '#15803d', '')}
-    ${stat('최저', sm.worst==null?'—':sm.worst+'%', '#dc2626', '')}
-  </div>`;
-  const isKR = (tk)=>(tk||'').endsWith('.KS')||(tk||'').endsWith('.KQ');
-  const fmtP=(tk,v)=>v==null?'—':(isKR(tk)?'₩'+Math.round(v).toLocaleString():'$'+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
-  const rowsHtml = signals.map(s=>{
-    const ret=s.ret_pct, rc = ret==null?'var(--sub)':ret>0?'#15803d':'#dc2626';
-    return `<tr>
-      <td style="font-size:11px;color:var(--sub);white-space:nowrap;">${s.signal_date||''}<br><span>${s.days_held}일 경과</span></td>
-      <td><b style="color:#1d4ed8;">${s.ticker}</b><div style="font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;">${s.name||''}</div></td>
-      <td style="text-align:center;">${s.total_score==null?'—':Math.round(s.total_score)}</td>
-      <td style="text-align:right;">${fmtP(s.ticker,s.price_at_signal)}</td>
-      <td style="text-align:right;">${fmtP(s.ticker,s.cur_price)}</td>
-      <td style="text-align:right;font-weight:800;color:${rc};">${ret==null?'—':(ret>0?'+':'')+ret+'%'}</td>
-    </tr>`;
-  }).join('');
-  body.innerHTML = `<div class="table-wrap"><table class="stbl">
-    <thead><tr><th>신호일</th><th>종목</th><th style="text-align:center;">종합</th><th style="text-align:right;">신호가</th><th style="text-align:right;">현재가</th><th style="text-align:right;">수익률</th></tr></thead>
-    <tbody>${rowsHtml}</tbody></table></div>
-    <div style="font-size:11px;color:var(--sub);margin-top:10px;line-height:1.7;">💡 신호 당시 가격 대비 <b>현재가</b> 기준 수익률입니다. 경과일이 제각각이라 개별 숫자보다 <b>전체 승률·평균</b>을 보세요 — 신호가 쌓일수록 통계적으로 의미있어집니다.<br>⚠️ 아직 표본이 적으면(수십 개 미만) 운일 수 있으니, 몇 주~몇 달 쌓인 뒤 판단하세요.</div>`;
+  const rCol = (r)=>r==null?'var(--sub)':r>0?'#15803d':'#dc2626';
+  const rTxt = (r)=>r==null?'—':(r>0?'+':'')+r+'%';
+
+  // ── 완결 트레이드 요약 (상단) ──
+  const wr=cs.win_rate, av=cs.avg_ret;
+  const wrCol = wr==null?'#64748b':wr>=55?'#15803d':wr>=45?'#ca8a04':'#dc2626';
+  sumEl.innerHTML = `<div style="font-size:12px;font-weight:800;margin-bottom:8px;">✅ 완결 트레이드 (바이→셀 실현) · ${cs.count||0}건</div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:6px;">
+      ${stat('승률', wr==null?'—':wr+'%', wrCol, (cs.count||0)+'건 완결')}
+      ${stat('평균 실현수익', rTxt(av), rCol(av), '중앙값 '+(cs.median_ret==null?'—':cs.median_ret+'%'))}
+      ${stat('평균 보유', cs.avg_hold==null?'—':cs.avg_hold+'일', 'var(--text)', '최고 '+(cs.best==null?'—':'+'+cs.best+'%'))}
+      ${stat('최저', cs.worst==null?'—':cs.worst+'%', '#dc2626', '')}
+    </div>`;
+
+  let html = '';
+  // ── 완결 트레이드 테이블 ──
+  if(ct.length){
+    const rows = ct.map(t=>`<tr>
+      <td style="font-size:11px;color:var(--sub);white-space:nowrap;">${t.buy_date}<br>→ ${t.sell_date}</td>
+      <td><b style="color:#1d4ed8;">${t.ticker}</b><div style="font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${t.name||''}</div></td>
+      <td style="text-align:right;font-size:12px;">${fmtP(t.ticker,t.buy_price)}<br><span style="color:var(--sub);">${fmtP(t.ticker,t.sell_price)}</span></td>
+      <td style="text-align:center;font-size:11px;color:var(--sub);">${t.hold_days}일</td>
+      <td style="text-align:right;font-weight:800;color:${rCol(t.ret_pct)};">${rTxt(t.ret_pct)}</td>
+    </tr>`).join('');
+    html += `<div class="table-wrap"><table class="stbl">
+      <thead><tr><th>매수→매도</th><th>종목</th><th style="text-align:right;">매수가/매도가</th><th style="text-align:center;">보유</th><th style="text-align:right;">실현수익</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+  } else {
+    html += `<div class="empty" style="padding:16px;">아직 완결된 트레이드가 없습니다 · 매수 후 <b>매도 신호가 나오면</b> 여기에 실현수익으로 집계됩니다</div>`;
+  }
+
+  // ── 보유 중 섹션 ──
+  const oav=os.avg_ret;
+  html += `<div style="margin-top:20px;font-size:12px;font-weight:800;margin-bottom:8px;">🟡 보유 중 (셀 대기) · ${op.length}건 <span style="font-weight:400;font-size:10px;color:var(--sub);">· 현재가 평가손익</span></div>`;
+  if(op.length){
+    html += `<div style="font-size:11px;color:var(--sub);margin-bottom:8px;">평균 평가손익 <b style="color:${rCol(oav)};">${rTxt(oav)}</b> · 플러스 비율 ${os.win_rate==null?'—':os.win_rate+'%'}</div>`;
+    const orows = op.map(p=>`<tr>
+      <td style="font-size:11px;color:var(--sub);white-space:nowrap;">${p.buy_date}<br><span>${p.days_held}일째</span></td>
+      <td><b style="color:#1d4ed8;">${p.ticker}</b><div style="font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${p.name||''}</div></td>
+      <td style="text-align:center;">${p.total_score==null?'—':Math.round(p.total_score)}</td>
+      <td style="text-align:right;">${fmtP(p.ticker,p.buy_price)}</td>
+      <td style="text-align:right;">${fmtP(p.ticker,p.cur_price)}</td>
+      <td style="text-align:right;font-weight:800;color:${rCol(p.ret_pct)};">${rTxt(p.ret_pct)}</td>
+    </tr>`).join('');
+    html += `<div class="table-wrap"><table class="stbl">
+      <thead><tr><th>매수일</th><th>종목</th><th style="text-align:center;">종합</th><th style="text-align:right;">매수가</th><th style="text-align:right;">현재가</th><th style="text-align:right;">평가손익</th></tr></thead>
+      <tbody>${orows}</tbody></table></div>`;
+  } else {
+    html += `<div class="empty" style="padding:16px;">보유 중인 신호가 없습니다</div>`;
+  }
+
+  html += `<div style="font-size:11px;color:var(--sub);margin-top:12px;line-height:1.7;">💡 <b>완결 트레이드</b> = 매수→매도까지 끝난 실현 수익률, <b>MIMO의 진짜 성적표</b>입니다. <b>보유 중</b>은 아직 셀 전이라 현재가 기준 평가손익이고요.<br>⚠️ 완결은 <b>매도가 나와야</b> 쌓입니다 — 처음엔 '보유 중'만 많고, 시간이 지나며 완결이 채워집니다. 수십 건 모인 뒤 승률·평균을 판단하세요.</div>`;
+  body.innerHTML = html;
 }
 
 async function loadMimoSignals() {
