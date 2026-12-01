@@ -519,6 +519,7 @@ def cleanup_old_data():
         cur.execute("DELETE FROM tenbagger_cache WHERE screened_at < NOW() - INTERVAL '30 days'")
         cur.execute("DELETE FROM bestpick_records WHERE picked_at < CURRENT_DATE - INTERVAL '3 years'")
         cur.execute("DELETE FROM double_confirm_records WHERE picked_at < CURRENT_DATE - INTERVAL '3 years'")
+        cur.execute("DELETE FROM mimo_signal_log WHERE signal_date < CURRENT_DATE - INTERVAL '3 years'")
         conn.commit(); cur.close(); conn.close()
         logger.info("cleanup 완료")
     except Exception as e:
