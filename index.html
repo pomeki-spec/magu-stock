@@ -6110,7 +6110,8 @@ function renderLiquidity(data) {
   document.getElementById('liq-signal-emoji').textContent=signal.emoji;
   document.getElementById('liq-signal-text').textContent=signal.signal;
   document.getElementById('liq-signal-text').style.color=signal.color;
-  document.getElementById('liq-signal-desc').innerHTML=(signal.description||'').replace(/\n/g,'<br>');
+  const weakTxt = data.weakest_axis ? `<div style="font-size:11px;margin-top:6px;color:#b45309;font-weight:600;">⚠️ 가장 취약한 축: <b>${data.weakest_axis}</b> — 약한 고리 기준 종합</div>` : '';
+  document.getElementById('liq-signal-desc').innerHTML=(signal.description||'').replace(/\n/g,'<br>') + weakTxt;
   document.getElementById('liq-total-score').textContent=score;
   document.getElementById('liq-total-score').style.color=signal.color;
   const bar=document.getElementById('liq-score-bar');
@@ -6124,11 +6125,15 @@ function renderLiquidity(data) {
   // 카드 구성: 순유동성(40점) → 역레포 → TGA → MMF(20점) — 차트 순서와 동일
   const allInds = [
     data.net_liquidity,
+    data.reserves,
+    data.repo_stress,
     ...(data.indicators||[]).filter(ind => ind.fred_id==='RRPONTSYD' || ind.fred_id==='WTREGEN'),
     data.mmf,
   ].filter(Boolean);
 
   document.getElementById('liq-indicators').innerHTML = allInds.map(ind => {
+    const GRADE={3:['🟢','충분','#15803d'],2:['🔵','양호','#1d4ed8'],1:['🟡','경계','#b45309'],0:['🔴','위험','#991b1b']};
+    const hasGrade = ind.grade!==null && ind.grade!==undefined && GRADE[ind.grade];
     const hasScore = ind.score !== null && ind.score !== undefined && ind.score !== 'N/A' && !isNaN(Number(ind.score));
     const scoreNum = hasScore ? Number(ind.score) : null;
     const maxScore = ind.max_score || 0;
@@ -6145,16 +6150,19 @@ function renderLiquidity(data) {
       : changePct >= 0
         ? `<span style="color:#ef4444;font-weight:700;">▲ ${changePct}%</span>`
         : `<span style="color:#3b82f6;font-weight:700;">▼ ${Math.abs(changePct)}%</span>`;
-    const scoreDisplay = hasScore
-      ? `<span style="font-size:16px;font-weight:800;color:${scoreColor};">${scoreNum}<span style="font-size:11px;color:var(--sub);font-weight:600;">/${maxScore}</span></span>`
-      : `<span style="font-size:11px;color:#94a3b8;font-weight:600;">참고</span>`;
-    return `<div class="card" style="padding:14px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+    // 축 등급 배지(4축) > 점수(/max) > 참고
+    const badge = hasGrade
+      ? `<span style="font-size:13px;font-weight:800;color:${GRADE[ind.grade][2]};white-space:nowrap;">${GRADE[ind.grade][0]} ${GRADE[ind.grade][1]}</span>`
+      : hasScore
+        ? `<span style="font-size:16px;font-weight:800;color:${scoreColor};">${scoreNum}<span style="font-size:11px;color:var(--sub);font-weight:600;">/${maxScore}</span></span>`
+        : `<span style="font-size:11px;color:#94a3b8;font-weight:600;">참고</span>`;
+    return `<div class="card" style="padding:14px;${hasGrade?`border-left:3px solid ${GRADE[ind.grade][2]};`:''}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:10px;">
         <div style="font-size:13px;font-weight:700;">${shortLabel}</div>
-        ${scoreDisplay}
+        ${badge}
       </div>
       <div style="font-size:22px;font-weight:800;line-height:1;">${ind.value??'—'}<span style="font-size:12px;color:var(--sub);font-weight:600;margin-left:3px;">${ind.value_unit||''}</span></div>
-      <div style="font-size:11px;color:var(--sub);margin-top:6px;">4주 ${changeTxt}</div>
+      <div style="font-size:10px;color:var(--sub);margin-top:6px;line-height:1.4;">${ind.status||('4주 '+changeTxt)}</div>
     </div>`;
   }).join('');
   document.getElementById('liq-status').textContent=signal.signal;

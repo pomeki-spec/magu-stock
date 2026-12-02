@@ -2419,10 +2419,11 @@ def score_net_liquidity(walcl_data, rrp_data, tga_data):
         return {"label":label,"score":None,"max_score":40,"error":True,
                 "status":"⚠️ 데이터 부족 — 순유동성 계산 불가","value":0,"value_unit":"조 달러",
                 "walcl_t":0,"rrp_t":0,"tga_t":0,"change_t":0,"change_pct":0,"history":[],"context":""}
-    walcl=walcl_data[0]["value"]/1e6; rrp=rrp_data[0]["value"]/1e6; tga=tga_data[0]["value"]/1e6
+    # 단위: WALCL·TGA는 Millions(/1e6=조), RRP(RRPONTSYD)는 Billions(/1e3=조)
+    walcl=walcl_data[0]["value"]/1e6; rrp=rrp_data[0]["value"]/1e3; tga=tga_data[0]["value"]/1e6
     net=round(walcl-rrp-tga,2)
     walcl_4w=(walcl_data[4]["value"] if len(walcl_data)>4 else walcl_data[-1]["value"])/1e6
-    rrp_4w=(rrp_data[20]["value"] if len(rrp_data)>20 else rrp_data[-1]["value"])/1e6
+    rrp_4w=(rrp_data[20]["value"] if len(rrp_data)>20 else rrp_data[-1]["value"])/1e3
     tga_4w=(tga_data[4]["value"] if len(tga_data)>4 else tga_data[-1]["value"])/1e6
     net_4w=round(walcl_4w-rrp_4w-tga_4w,2)
     change_t=round(net-net_4w,2); change_pct=round((net-net_4w)/abs(net_4w)*100,2) if net_4w!=0 else 0
@@ -2436,7 +2437,10 @@ def score_net_liquidity(walcl_data, rrp_data, tga_data):
     elif change_t>=-0.1: dir_s,dir_d=8,"보합"
     elif change_t>=-0.3: dir_s,dir_d=4,f"소폭 감소 ({change_t:+.2f}조)"
     else:                dir_s,dir_d=0,f"감소 ({change_t:+.2f}조) — 유동성 회수"
-    return {"label":label,"score":level_s+dir_s,"max_score":40,"error":False,
+    # 축 등급(0~3): 수준 중심, 방향이 감소면 1단계 하향 (약한 고리 종합용)
+    g = 3 if net>=5.0 else 2 if net>=4.0 else 1 if net>=3.0 else 0
+    if change_t<=-0.3 and g>0: g-=1
+    return {"label":label,"axis":"총량","grade":g,"score":level_s+dir_s,"max_score":40,"error":False,
             "status":f"{level_d} / {dir_d}","value":net,"value_unit":"조 달러",
             "walcl_t":round(walcl,2),"rrp_t":round(rrp,3),"tga_t":round(tga,3),
             "change_t":change_t,"change_pct":change_pct,"history":[],
@@ -2458,13 +2462,51 @@ def score_mmf(data, is_cached=False):
         else:                 score,status=10,"MMF 보합 — 대기 자금 유지, 중립"
     elif change_4w<=2.0: score,status=5,"MMF 증가 — 안전자산 선호, 위험회피 강화"
     else:                score,status=2,"MMF 급증 — 강한 위험회피, 공포 자금 대피 중"
-    return {"label":label,"fred_id":fred_id,"score":score,"max_score":20,
+    g = 3 if change_4w<-0.3 else 2 if change_4w<=0.5 else 1 if change_4w<=2.0 else 0
+    return {"label":label,"fred_id":fred_id,"axis":"심리","grade":g,"score":score,"max_score":20,
             "error":False,"is_cached":is_cached,"status":status,
             "value":total_est_t,"value_unit":"조 달러 (추정)","value_retail":retail_b,
             "change_pct":change_4w,
             "history":[{"date":d["date"],"value":round(d["value"]/MMF_RETAIL_RATIO/1000,2)} for d in data[:260]],
             "context":(f"소매 실측: ${retail_b:.0f}B / 전체 추정: ~${total_est_t}조 / 12주 추세: {change_12w:+.1f}%"),
             "note":"기관 MMF(WIMFNS) 2021년 폐기 → 소매 기반 추정. 방향성 신호 기준."}
+
+def score_reserves(data, is_cached=False):
+    """은행 지급준비금(WRESBAL) vs LCLoR(~$3조). RRP 완충이 소진된 뒤의 '진짜 완충'.
+    LCLoR 근거: 연준 SFO($3.1조 ample 보고), Brookings 2026('>$3조'), Barclays($2.7조) → ~$3조 합의대."""
+    label,fred_id="은행 지급준비금 (WRESBAL vs LCLoR)","WRESBAL"
+    if data is None or len(data)<5: return _err_ind(label,fred_id,0,is_cached)
+    latest=data[0]["value"]/1e6  # Millions → 조
+    prev4=(data[4]["value"] if len(data)>4 else data[-1]["value"])/1e6
+    chg=round(latest-prev4,3)
+    if latest>=3.3:   g,st=3,f"충분 — LCLoR(~$3조) 여유 (${latest:.2f}조)"
+    elif latest>=3.0: g,st=2,f"적정 — LCLoR 근접 (${latest:.2f}조)"
+    elif latest>=2.7: g,st=1,f"⚠️ 경계 — LCLoR 진입, 완충 감소 (${latest:.2f}조)"
+    else:             g,st=0,f"🚨 부족 — LCLoR 하회, 레포 긴축 위험 (${latest:.2f}조)"
+    return {"label":label,"fred_id":fred_id,"axis":"지준","grade":g,"score":None,"max_score":0,
+            "error":False,"is_cached":is_cached,"status":st,
+            "value":round(latest,2),"value_unit":"조 달러","change_t":chg,
+            "history":[{"date":d["date"],"value":round(d["value"]/1e6,2)} for d in data[:260]],
+            "context":f"현재 ${latest:.2f}조 / LCLoR ~$3.0조 / 4주 {chg:+.2f}조 / 피크 $4.28조(2021)"}
+
+def score_repo_stress(sofr, iorb):
+    """자금시장 스트레스 = SOFR − IORB 스프레드(bp). 전문가 표준 '펀딩 스트레스 바늘'.
+    주의(NY Fed): 10~25bp는 지준 풍부할 때도 흔함 → 단독 위기신호 아님. 추세+지준 맥락으로 해석."""
+    label="자금시장 스트레스 (SOFR − IORB)"
+    if not sofr or not iorb or len(sofr)<1 or len(iorb)<1:
+        return {"label":label,"axis":"스트레스","grade":None,"score":None,"max_score":0,"error":True,
+                "status":"⚠️ 데이터 없음","value":0,"value_unit":"bp","history":[],"context":""}
+    s=sofr[0]["value"]; i=iorb[0]["value"]; sp=round((s-i)*100,0)
+    s20=sofr[20]["value"] if len(sofr)>20 else s
+    sp20=round((s20-i)*100,0); trend=round(sp-sp20,0)
+    if sp<=3:    g,st=3,f"정상 — 자금시장 안정 ({sp:+.0f}bp)"
+    elif sp<=8:  g,st=2,f"경미 — 분기말 수준 ({sp:+.0f}bp)"
+    elif sp<=15: g,st=1,f"⚠️ 상승 — 자금 압박 ({sp:+.0f}bp){' ↑' if trend>0 else ''}"
+    else:        g,st=0,f"🚨 긴장 — 레포 발작 수준 ({sp:+.0f}bp)"
+    return {"label":label,"axis":"스트레스","grade":g,"score":None,"max_score":0,"error":False,
+            "status":st,"value":sp,"value_unit":"bp","change_t":trend,
+            "history":[{"date":d["date"],"value":round((d["value"]-i)*100,0)} for d in sofr[:260]],
+            "context":f"SOFR {s:.2f}% − IORB {i:.2f}% = {sp:+.0f}bp / 4주전 {sp20:+.0f}bp"}
 
 TGA_SEASONAL_ADJ={1:-100,2:-50,3:0,4:250,5:100,6:0,7:-50,8:-50,9:100,10:0,11:-50,12:-100}
 
@@ -3497,44 +3539,56 @@ def get_liquidity(request: Request):
         return {"error":"FRED_API_KEY 환경변수가 설정되지 않았습니다.",
                 "guide":"https://fred.stlouisfed.org/docs/api/api_key.html 에서 무료 발급 후 Railway 환경변수에 추가하세요.",
                 "updated_at":datetime.now().strftime("%Y-%m-%d %H:%M")}
-    series_map={"walcl":"WALCL","rrp":"RRPONTSYD","tga":"WTREGEN","mmf":"WRMFNS"}
-    # 차트용: 주별 260개(5년), RRP 일별 1300개(5년)
-    limit_map={"walcl":260,"rrp":1300,"tga":260,"mmf":260}
+    # 4축: ①총량(WALCL-RRP-TGA) ②지준(WRESBAL) ③자금스트레스(SOFR-IORB) ④심리(MMF)
+    series_map={"walcl":"WALCL","rrp":"RRPONTSYD","tga":"WTREGEN","mmf":"WRMFNS",
+                "wresbal":"WRESBAL","sofr":"SOFR","iorb":"IORB"}
+    limit_map={"walcl":260,"rrp":1300,"tga":260,"mmf":260,"wresbal":260,"sofr":260,"iorb":260}
     raw,is_cache={},{}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as executor:
         futures={executor.submit(fetch_fred_cached,sid,limit_map[key]):key for key,sid in series_map.items()}
         for f in concurrent.futures.as_completed(futures):
             key=futures[f]; data,cached=f.result()
             raw[key]=data; is_cache[key]=cached
     net_liq=score_net_liquidity(raw.get("walcl"),raw.get("rrp"),raw.get("tga"))
+    reserves=score_reserves(raw.get("wresbal"),is_cache.get("wresbal",False))
+    repo=score_repo_stress(raw.get("sofr"),raw.get("iorb"))
     mmf=score_mmf(raw.get("mmf"),is_cache.get("mmf",False))
     walcl_d=detail_walcl(raw.get("walcl"),is_cache.get("walcl",False))
     rrp_d=detail_rrp(raw.get("rrp"),is_cache.get("rrp",False))
     tga_d=detail_tga(raw.get("tga"),is_cache.get("tga",False))
-    scored=[i for i in [net_liq,mmf] if i.get("score") is not None]
-    if not scored:
-        return {"error":"모든 지표 데이터 수집 실패. FRED API 키 및 네트워크를 확인하세요.",
+    # ── 약한 고리 종합 — 핵심 3축(총량·지준·스트레스) 중 가장 취약한 축이 신호를 결정 ──
+    core=[net_liq,reserves,repo]
+    core_grades=[a["grade"] for a in core if a.get("grade") is not None]
+    if not core_grades:
+        return {"error":"유동성 데이터 수집 실패. FRED API 키/네트워크 확인.",
                 "updated_at":datetime.now().strftime("%Y-%m-%d %H:%M")}
-    raw_score=sum(i["score"] for i in scored); raw_max=sum(i["max_score"] for i in scored)
-    total_score=raw_score  # 60점 만점 그대로 표시 (환산 없음)
+    overall=min(core_grades)
+    if mmf.get("grade")==0 and overall>0: overall-=1  # 심리(MMF) 공포 시 1단계 추가 하향
+    total_score={3:54,2:42,1:30,0:10}.get(overall,30)
     signal=get_liquidity_signal(total_score)
-    for ind in [net_liq,mmf,walcl_d,rrp_d,tga_d]:
-        if ind.get("score") is None and ind.get("error"):
-            ind["score"]="N/A"; ind["status"]="⚠️ 데이터 없음"
+    weakest=min([a for a in core if a.get("grade") is not None],key=lambda a:a["grade"])
+    GRADE_TXT={3:"🟢 충분",2:"🔵 양호",1:"🟡 경계",0:"🔴 위험"}
     cached_list=[k.upper() for k,v in is_cache.items() if v]
-    data_note=(f"⚠️ 캐시 데이터 사용 중: {', '.join(cached_list)}" if cached_list else "✅ 전체 지표 실시간 데이터")
+    data_note=(f"⚠️ 캐시 데이터: {', '.join(cached_list)}" if cached_list else "✅ 전체 실시간")
     return safe_json({"updated_at":datetime.now().strftime("%Y-%m-%d %H:%M"),
             "total_score":total_score,"max_score":60,"signal":signal,
-            "net_liquidity":net_liq,"mmf":mmf,"indicators":[walcl_d,rrp_d,tga_d],
-            "data_quality":data_note,"version":"최종판 — 순유동성(WALCL-RRP-TGA) + MMF",
-            "scoring_structure":{"순유동성 (40점)":"WALCL-RRP-TGA / 절대수준 25 + 방향성 15",
-                                 "MMF (20점)":"소매 WRMFNS 방향성 기준","합계":"60점 만점"},
-            "sources":["TradingView: Fed Net Liquidity = WALCL-RRP-TGA",
-                       "뉴욕 연준 / BlackRock / Cleveland Fed 공식 문헌 2025",
-                       "ICI MMF 공식 데이터 (2026.03 $7.86조)",
-                       "Babypips: TGA $800B 임계점","McClellan Financial: RRP 소진 분석"],
-            "scoring_guide":{"48~60":"🟢 적극매수","36~47":"🔵 매수우호",
-                             "24~35":"🟡 중립관망","12~23":"🟠 매수축소","0~11":"🔴 현금보유"}})
+            "overall_grade":overall,"overall_text":GRADE_TXT.get(overall,""),"weakest_axis":weakest.get("axis"),
+            "method":"약한 고리 — 핵심 3축(총량·지준·자금스트레스) 중 가장 취약한 축이 종합 신호를 결정",
+            "axes":[net_liq,reserves,repo,mmf],
+            "net_liquidity":net_liq,"reserves":reserves,"repo_stress":repo,"mmf":mmf,
+            "indicators":[walcl_d,rrp_d,tga_d],
+            "data_quality":data_note,"version":"4축 — 총량·지준·자금스트레스·심리 (약한 고리 종합)",
+            "framework":{
+                "①총량":"Net Liquidity = WALCL − RRP − TGA (유동성 큰 그림)",
+                "②지준":"WRESBAL vs LCLoR(~$3조) — RRP 소진 후의 진짜 완충",
+                "③스트레스":"SOFR − IORB 스프레드 — 자금시장 조기경고",
+                "④심리":"MMF 방향 — 위험선호/회피",
+                "종합":"약한 고리 — 한 축이라도 경계면 전체 하향 (과잉낙관 방지)"},
+            "sources":["Cleveland Fed — QT·Ample Reserves(2025)","Brookings — 지준 '>$3조'(2026)",
+                       "NY Fed — 분기말 레포는 지준부족 신호 아님(2024)",
+                       "FRED: WALCL·WRESBAL·RRPONTSYD·WTREGEN·SOFR·IORB"],
+            "scoring_guide":{"🟢 충분(3)":"적극매수","🔵 양호(2)":"매수우호",
+                             "🟡 경계(1)":"중립·선별","🔴 위험(0)":"현금·방어"}})
 
 # ══════════════════════════════════════════════════════════════
 # 베스트픽 백테스트 — 실제 추적 방식
