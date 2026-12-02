@@ -1820,9 +1820,9 @@ def _send_screening_telegram():
         logger.error(f"텔레그램 알림 오류: {e}")
 
 def run_kr_screening_job():
-    """한국 스크리닝 (KST 01:00) — 미국과 분리해 yfinance rate limit 회피"""
+    """한국 스크리닝 (KST 06:00) — 한국 종가 yfinance 반영 후 + 미국과 분리로 rate limit 회피"""
     import time as _t
-    logger.info("=== 한국 스크리닝 시작 (KST 01:00) ===")
+    logger.info("=== 한국 스크리닝 시작 (KST 06:00) ===")
     start = datetime.now()
     for i, (market, tickers) in enumerate((("kospi", TICKERS_KOSPI), ("kosdaq", TICKERS_KOSDAQ))):
         if i: _t.sleep(90)  # 시장 사이 텀 — rate limit 회복
@@ -5086,10 +5086,11 @@ def run_rebalance_check_job(force=False):
 # ══════════════════════════════════════════════════════════════
 
 scheduler = BackgroundScheduler(timezone=pytz.utc)
-# 한국 스크리닝 — KST 01:00 (UTC 16:00). 미국과 3시간 분리해 yfinance rate limit 회피
+# 한국 스크리닝 — KST 06:00 (UTC 21:00). 한국 당일 종가가 yfinance에 반영된 뒤 + 미국(07:00) 1시간 전
+# ⚠️ KST 01:00(기존)엔 yfinance에 한국 당일 종가가 아직 안 올라와 MIMO '당일 전환'을 놓쳤음 (2026-12 수정)
 scheduler.add_job(
     run_kr_screening_job,
-    CronTrigger(hour=16, minute=0, timezone=pytz.utc),  # UTC 16:00 = KST 01:00
+    CronTrigger(hour=21, minute=0, timezone=pytz.utc),  # UTC 21:00 = KST 06:00
     id="daily_screening_kr",
     replace_existing=True,
     misfire_grace_time=3600
