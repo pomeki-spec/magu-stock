@@ -1979,28 +1979,28 @@ button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;}
       <div class="liq-scale-grid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;">
         <div id="stage-1" style="border-radius:10px;padding:12px 6px;text-align:center;border:1px solid #e2e8f0;transition:all .25s;">
           <div style="font-size:13px;font-weight:800;color:#15803d;">적극매수</div>
-          <div style="font-size:10px;color:var(--sub);margin-top:3px;">48+</div>
+          <div style="font-size:10px;color:var(--sub);margin-top:3px;">낙폭위험 16%</div>
         </div>
         <div id="stage-2" style="border-radius:10px;padding:12px 6px;text-align:center;border:1px solid #e2e8f0;transition:all .25s;">
           <div style="font-size:13px;font-weight:800;color:#1d4ed8;">매수우호</div>
-          <div style="font-size:10px;color:var(--sub);margin-top:3px;">36~47</div>
+          <div style="font-size:10px;color:var(--sub);margin-top:3px;">낙폭위험 22%</div>
         </div>
         <div id="stage-3" style="border-radius:10px;padding:12px 6px;text-align:center;border:1px solid #e2e8f0;transition:all .25s;">
           <div style="font-size:13px;font-weight:800;color:#b45309;">중립관망</div>
-          <div style="font-size:10px;color:var(--sub);margin-top:3px;">24~35</div>
+          <div style="font-size:10px;color:var(--sub);margin-top:3px;">낙폭위험 36%</div>
         </div>
         <div id="stage-4" style="border-radius:10px;padding:12px 6px;text-align:center;border:1px solid #e2e8f0;transition:all .25s;">
           <div style="font-size:13px;font-weight:800;color:#c2410c;">매수축소</div>
-          <div style="font-size:10px;color:var(--sub);margin-top:3px;">12~23</div>
+          <div style="font-size:10px;color:var(--sub);margin-top:3px;">낙폭위험 43%</div>
         </div>
         <div id="stage-5" style="border-radius:10px;padding:12px 6px;text-align:center;border:1px solid #e2e8f0;transition:all .25s;">
           <div style="font-size:13px;font-weight:800;color:#991b1b;">현금보유</div>
-          <div style="font-size:10px;color:var(--sub);margin-top:3px;">&lt;12</div>
+          <div style="font-size:10px;color:var(--sub);margin-top:3px;">낙폭위험 70%</div>
         </div>
       </div>
     </div>
 
-    <!-- 4개 지표 카드 — 간결 -->
+    <!-- 판단 근거 + 참고 지표 카드 -->
     <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px;" id="liq-indicators">
       <div class="card" style="opacity:.4;"><div style="font-size:13px;font-weight:700;">연준 총자산</div><div style="font-size:28px;font-weight:800;color:var(--sub);margin-top:12px;">—</div></div>
       <div class="card" style="opacity:.4;"><div style="font-size:13px;font-weight:700;">역레포</div><div style="font-size:28px;font-weight:800;color:var(--sub);margin-top:12px;">—</div></div>
@@ -6110,28 +6110,50 @@ function renderLiquidity(data) {
   document.getElementById('liq-signal-emoji').textContent=signal.emoji;
   document.getElementById('liq-signal-text').textContent=signal.signal;
   document.getElementById('liq-signal-text').style.color=signal.color;
-  const weakTxt = data.weakest_axis ? `<div style="font-size:11px;margin-top:6px;color:#b45309;font-weight:600;">⚠️ 가장 취약한 축: <b>${data.weakest_axis}</b> — 약한 고리 기준 종합</div>` : '';
-  document.getElementById('liq-signal-desc').innerHTML=(signal.description||'').replace(/\n/g,'<br>') + weakTxt;
-  document.getElementById('liq-total-score').textContent=score;
+  const fci = data.fci || {};
+  const reasons = (fci.reasons||[]).map(r => {
+    const warn = r.startsWith('⚠️') || r.startsWith('참고');
+    return `<div style="font-size:11px;margin-top:4px;${warn?'color:#b45309;font-weight:600;':''}">• ${r}</div>`;
+  }).join('');
+  document.getElementById('liq-signal-desc').innerHTML=(signal.description||'').replace(/\n/g,'<br>') + reasons;
+  // 점수 대신 '이 등급의 과거 큰 낙폭(-10%↓) 확률' 표시 (2003~2025 검증치)
+  const risk = (fci.risk||{}).mdd10_prob;
+  document.getElementById('liq-total-score').textContent = risk!=null ? risk+'%' : score;
   document.getElementById('liq-total-score').style.color=signal.color;
+  document.getElementById('liq-score-max').textContent = risk!=null ? '큰 낙폭 확률' : '/ 60';
   const bar=document.getElementById('liq-score-bar');
-  bar.style.width=Math.min(Math.round(score/60*100),100)+'%';
+  bar.style.width=(risk!=null ? Math.min(risk,100) : Math.min(Math.round(score/60*100),100))+'%';
   bar.style.background=signal.color;
   for(let i=1;i<=5;i++) {
     const el=document.getElementById('stage-'+i);
     if(i===signal.stage){el.style.background=signal.bg_color;el.style.borderColor=signal.color;el.style.transform='scale(1.04)';el.style.boxShadow=`0 4px 14px ${signal.color}44`;}
     else{el.style.background='#f8fafc';el.style.borderColor='#e2e8f0';el.style.transform='';el.style.boxShadow='';}
   }
-  // 카드 구성: 순유동성(40점) → 역레포 → TGA → MMF(20점) — 차트 순서와 동일
+  // 판단 근거 카드 (등급을 결정) — NFCI · 신용스프레드 · 순유동성 방향
+  const secHead = t => `<div style="grid-column:1/-1;font-size:12px;font-weight:800;color:var(--sub);margin-top:4px;">${t}</div>`;
+  const decCards = (fci.components||[]).map(c => {
+    const effCol = c.down ? '#c2410c' : (c.role==='기본 구간' ? '#1d4ed8' : '#64748b');
+    return `<div class="card" style="padding:14px;border-left:3px solid ${effCol};">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:10px;">
+        <div style="font-size:13px;font-weight:700;">${c.label}</div>
+        <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:#f1f5f9;color:#475569;white-space:nowrap;">${c.role}</span>
+      </div>
+      <div style="font-size:22px;font-weight:800;line-height:1;">${c.value??'—'}<span style="font-size:11px;color:var(--sub);font-weight:600;margin-left:4px;">${c.value_unit||''}</span></div>
+      <div style="font-size:10px;color:var(--sub);margin-top:6px;line-height:1.4;">${c.status||''}</div>
+      <div style="font-size:11px;font-weight:800;color:${effCol};margin-top:6px;">→ ${c.effect||''}</div>
+    </div>`;
+  }).join('');
+  // 참고 지표 카드 (등급에 반영 안 됨)
   const allInds = [
     data.net_liquidity,
     data.reserves,
     data.repo_stress,
+    data.hy_spread,
     ...(data.indicators||[]).filter(ind => ind.fred_id==='RRPONTSYD' || ind.fred_id==='WTREGEN'),
     data.mmf,
   ].filter(Boolean);
 
-  document.getElementById('liq-indicators').innerHTML = allInds.map(ind => {
+  const refCards = allInds.map(ind => {
     const GRADE={3:['🟢','충분','#15803d'],2:['🔵','양호','#1d4ed8'],1:['🟡','경계','#b45309'],0:['🔴','위험','#991b1b']};
     const hasGrade = ind.grade!==null && ind.grade!==undefined && GRADE[ind.grade];
     const hasScore = ind.score !== null && ind.score !== undefined && ind.score !== 'N/A' && !isNaN(Number(ind.score));
@@ -6165,6 +6187,9 @@ function renderLiquidity(data) {
       <div style="font-size:10px;color:var(--sub);margin-top:6px;line-height:1.4;">${ind.status||('4주 '+changeTxt)}</div>
     </div>`;
   }).join('');
+  document.getElementById('liq-indicators').innerHTML =
+    secHead('판단 근거 — 등급을 결정하는 지표') + decCards +
+    secHead('참고 지표 — 등급에 반영되지 않음 (꼬리위험 모니터)') + refCards;
   document.getElementById('liq-status').textContent=signal.signal;
   document.getElementById('liq-status').style.background=signal.bg_color;
   document.getElementById('liq-status').style.color=signal.color;

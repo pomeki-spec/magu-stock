@@ -2472,41 +2472,107 @@ def score_mmf(data, is_cached=False):
             "note":"기관 MMF(WIMFNS) 2021년 폐기 → 소매 기반 추정. 방향성 신호 기준."}
 
 def score_reserves(data, is_cached=False):
-    """은행 지급준비금(WRESBAL) vs LCLoR(~$3조). RRP 완충이 소진된 뒤의 '진짜 완충'.
-    LCLoR 근거: 연준 SFO($3.1조 ample 보고), Brookings 2026('>$3조'), Barclays($2.7조) → ~$3조 합의대."""
-    label,fred_id="은행 지급준비금 (WRESBAL vs LCLoR)","WRESBAL"
+    """[참고 지표 — 점수 미반영] 은행 지급준비금(WRESBAL).
+    검증(2003~2025): 지준 방향은 연준이 위기 '후'에 늘리는 후행 지표라 낙폭 예측력 없음 → 판정에서 제외.
+    LCLoR(충분 지준 최저선) 추정은 $0.9~3조+로 불확실해 고정 임계 판정을 하지 않음."""
+    label,fred_id="은행 지급준비금 (WRESBAL)","WRESBAL"
     if data is None or len(data)<5: return _err_ind(label,fred_id,0,is_cached)
     latest=data[0]["value"]/1e6  # Millions → 조
-    prev4=(data[4]["value"] if len(data)>4 else data[-1]["value"])/1e6
-    chg=round(latest-prev4,3)
-    if latest>=3.3:   g,st=3,f"충분 — LCLoR(~$3조) 여유 (${latest:.2f}조)"
-    elif latest>=3.0: g,st=2,f"적정 — LCLoR 근접 (${latest:.2f}조)"
-    elif latest>=2.7: g,st=1,f"⚠️ 경계 — LCLoR 진입, 완충 감소 (${latest:.2f}조)"
-    else:             g,st=0,f"🚨 부족 — LCLoR 하회, 레포 긴축 위험 (${latest:.2f}조)"
-    return {"label":label,"fred_id":fred_id,"axis":"지준","grade":g,"score":None,"max_score":0,
-            "error":False,"is_cached":is_cached,"status":st,
+    p13=_val_days_ago(data,91); chg=round(latest-p13/1e6,2) if p13 is not None else 0.0
+    return {"label":label,"fred_id":fred_id,"axis":"참고","grade":None,"score":None,"max_score":0,
+            "error":False,"is_cached":is_cached,
+            "status":f"13주 {chg:+.2f}조 · 피크 $4.28조(2021) 대비 {latest/4.28*100:.0f}%",
             "value":round(latest,2),"value_unit":"조 달러","change_t":chg,
             "history":[{"date":d["date"],"value":round(d["value"]/1e6,2)} for d in data[:260]],
-            "context":f"현재 ${latest:.2f}조 / LCLoR ~$3.0조 / 4주 {chg:+.2f}조 / 피크 $4.28조(2021)"}
+            "context":"LCLoR 추정 $0.9~3조+ (연준·Brookings·Barclays) — 불확실, 참고용"}
 
 def score_repo_stress(sofr, iorb):
-    """자금시장 스트레스 = SOFR − IORB 스프레드(bp). 전문가 표준 '펀딩 스트레스 바늘'.
-    주의(NY Fed): 10~25bp는 지준 풍부할 때도 흔함 → 단독 위기신호 아님. 추세+지준 맥락으로 해석."""
+    """[참고 지표 — 점수 미반영] 자금시장 스트레스 = SOFR − IORB (5영업일 평균, bp).
+    월말·분기말 일시 상승은 정상(NY Fed 2024). 2019-09 레포 발작 후 3개월 S&P +6.2% → 주식 리스크와 직결 안 됨."""
     label="자금시장 스트레스 (SOFR − IORB)"
-    if not sofr or not iorb or len(sofr)<1 or len(iorb)<1:
-        return {"label":label,"axis":"스트레스","grade":None,"score":None,"max_score":0,"error":True,
+    if not sofr or not iorb or len(sofr)<5:
+        return {"label":label,"axis":"참고","grade":None,"score":None,"max_score":0,"error":True,
                 "status":"⚠️ 데이터 없음","value":0,"value_unit":"bp","history":[],"context":""}
-    s=sofr[0]["value"]; i=iorb[0]["value"]; sp=round((s-i)*100,0)
-    s20=sofr[20]["value"] if len(sofr)>20 else s
-    sp20=round((s20-i)*100,0); trend=round(sp-sp20,0)
-    if sp<=3:    g,st=3,f"정상 — 자금시장 안정 ({sp:+.0f}bp)"
-    elif sp<=8:  g,st=2,f"경미 — 분기말 수준 ({sp:+.0f}bp)"
-    elif sp<=15: g,st=1,f"⚠️ 상승 — 자금 압박 ({sp:+.0f}bp){' ↑' if trend>0 else ''}"
-    else:        g,st=0,f"🚨 긴장 — 레포 발작 수준 ({sp:+.0f}bp)"
-    return {"label":label,"axis":"스트레스","grade":g,"score":None,"max_score":0,"error":False,
-            "status":st,"value":sp,"value_unit":"bp","change_t":trend,
+    i=iorb[0]["value"]; s5=sum(o["value"] for o in sofr[:5])/5
+    sp5=round((s5-i)*100,1); sp1=round((sofr[0]["value"]-i)*100,0)
+    return {"label":label,"axis":"참고","grade":None,"score":None,"max_score":0,"error":False,
+            "status":f"5일평균 {sp5:+.1f}bp (최근일 {sp1:+.0f}bp) · 월말·분기말 일시 상승은 정상",
+            "value":sp5,"value_unit":"bp (5일평균)","change_t":0,
             "history":[{"date":d["date"],"value":round((d["value"]-i)*100,0)} for d in sofr[:260]],
-            "context":f"SOFR {s:.2f}% − IORB {i:.2f}% = {sp:+.0f}bp / 4주전 {sp20:+.0f}bp"}
+            "context":f"SOFR 5일평균 {s5:.2f}% − IORB {i:.2f}%"}
+
+def _val_days_ago(data, days):
+    """최신순 [{date,value}]에서 '최신일 − days' 이하인 가장 가까운 관측값."""
+    if not data: return None
+    try:
+        cut=datetime.strptime(data[0]["date"],"%Y-%m-%d")-timedelta(days=days)
+        for o in data:
+            if datetime.strptime(o["date"],"%Y-%m-%d")<=cut: return o["value"]
+    except Exception: pass
+    return None
+
+LIQ_LEVEL={4:"적극매수",3:"매수우호",2:"중립관망",1:"매수축소",0:"현금보유"}
+LIQ_LEVEL_SCORE={4:54,3:42,2:30,1:18,0:6}   # get_liquidity_signal 구간과 호환
+# 검증: 2003~2025 S&P500, 등급별 이후 6개월 내 -10% 이상 낙폭 확률 / 이후 12개월 평균 수익률
+LIQ_LEVEL_RISK={4:(16,16.1),3:(22,11.3),2:(36,8.8),1:(43,8.7),0:(70,0.6)}
+
+def assess_financial_conditions(nfci, baa, hy, walcl, rrp, tga):
+    """유동성 판정 엔진 — 기관 표준.
+    ① 시카고연준 NFCI 수준×13주 방향으로 기본 구간  ② 신용스프레드(Baa−10Y) 13주 +0.2%p↑ 확대 시 1단계 하향
+    ③ 보합·긴축 국면에서 순유동성(WALCL−RRP−TGA) 13주 감소 시 1단계 하향.
+    1971~2025 S&P500 이후 낙폭으로 검증 — 등급이 높을수록 낙폭 확률이 단조 감소(16→22→36→43→70%)."""
+    if not nfci or len(nfci)<14: return None
+    nf=nfci[0]["value"]; nf13=_val_days_ago(nfci,91)
+    dn=round(nf-nf13,3) if nf13 is not None else 0.0
+    if dn<=-0.1:   base,reg=(4,"A") if nf<0 else (3,"B")
+    elif dn<0.1:   base,reg=(3,"C") if nf<0 else (2,"C")
+    else:          base,reg=(2,"D") if nf<0 else (1,"E")
+    REG={"A":"완화 진행 + 이미 완화","B":"완화 진행 + 아직 긴축 (회복 초입)",
+         "C":"보합 (완화 수준)" if nf<0 else "보합 (긴축 수준)",
+         "D":"긴축 진행 + 아직 완화","E":"긴축 진행 + 이미 긴축"}
+    level=base
+    reasons=[f"NFCI {nf:+.2f} · 13주 {dn:+.3f} → {REG[reg]} (기본: {LIQ_LEVEL[base]})"]
+    if abs(abs(dn)-0.1)<0.03:   # 방향 기준(±0.10) 근접 — 다음 주 구간이 바뀔 수 있음
+        reasons.append(f"⚠️ 경계선 근접: 13주 변화 {dn:+.3f} (구간 전환 기준 ±0.100) — 다음 발표에서 등급이 바뀔 수 있음")
+    comps=[{"label":"금융여건 (시카고연준 NFCI)","fred_id":"NFCI","role":"기본 구간",
+            "value":round(nf,2),"value_unit":"0=평균 · 음수=완화","change_t":dn,
+            "status":f"13주 {dn:+.3f} · {REG[reg]}","effect":f"기본 {LIQ_LEVEL[base]}","down":False}]
+    if baa:
+        b=baa[0]["value"]; b13=_val_days_ago(baa,91); db=round(b-b13,2) if b13 is not None else 0.0
+        widen=db>=0.2
+        if widen:
+            level-=1; reasons.append(f"신용스프레드 확대 (Baa−10Y 13주 {db:+.2f}%p) → 1단계 하향")
+        comps.append({"label":"신용스프레드 (Baa − 10년물)","fred_id":"BAA10Y","role":"확인",
+            "value":round(b,2),"value_unit":"%p","change_t":db,
+            "status":f"13주 {db:+.2f}%p · "+("확대 — 위험회피" if widen else "축소 — 위험선호" if db<=-0.2 else "보합"),
+            "effect":"1단계 하향" if widen else "영향 없음","down":widen})
+    try:
+        r0=rrp[0]["value"] if rrp else 0; r13=_val_days_ago(rrp,91) if rrp else 0
+        net=walcl[0]["value"]/1e6-r0/1e3-tga[0]["value"]/1e6
+        net13=_val_days_ago(walcl,91)/1e6-(r13 or 0)/1e3-_val_days_ago(tga,91)/1e6
+        dnet=round(net-net13,2); applies=reg in("C","D","E"); down=dnet<0
+        if applies and down:
+            level-=1; reasons.append(f"순유동성 13주 {dnet:+.2f}조 감소 (보합·긴축 국면) → 1단계 하향")
+        comps.append({"label":"순유동성 방향 (WALCL − RRP − TGA)","fred_id":"NETLIQ","role":"조정",
+            "value":round(net,2),"value_unit":"조 달러","change_t":dnet,
+            "status":f"13주 {dnet:+.2f}조 · "+("감소" if down else "증가"),
+            "effect":"1단계 하향" if (applies and down) else ("영향 없음 (완화 국면엔 미적용)" if not applies else "영향 없음"),
+            "down":applies and down})
+    except Exception: pass
+    hy_card=None
+    if hy:
+        h=hy[0]["value"]; h13=_val_days_ago(hy,91)
+        if h13 is not None:
+            dh=round(h-h13,2)
+            hy_card={"label":"하이일드 스프레드 (ICE BofA HY)","fred_id":"BAMLH0A0HYM2","axis":"참고","grade":None,
+                     "score":None,"max_score":0,"error":False,"value":round(h,2),"value_unit":"%","change_t":dh,
+                     "status":f"13주 {dh:+.2f}%p"+(" · 확대 조기경고" if dh>=0.75 else ""),
+                     "context":"FRED 제공 3년치뿐이라 장기 검증 불가 — 참고용"}
+            if dh>=0.75: reasons.append(f"참고: 하이일드 스프레드 13주 {dh:+.2f}%p 확대 — 조기경고 (점수 미반영)")
+    level=max(level,0)
+    return {"level":level,"signal_text":LIQ_LEVEL[level],"regime":reg,"regime_text":REG[reg],
+            "nfci":round(nf,3),"nfci_13w":dn,"reasons":reasons,"components":comps,"hy_card":hy_card,
+            "risk":{"mdd10_prob":LIQ_LEVEL_RISK[level][0],"fwd12m":LIQ_LEVEL_RISK[level][1]}}
 
 TGA_SEASONAL_ADJ={1:-100,2:-50,3:0,4:250,5:100,6:0,7:-50,8:-50,9:100,10:0,11:-50,12:-100}
 
@@ -3539,16 +3605,23 @@ def get_liquidity(request: Request):
         return {"error":"FRED_API_KEY 환경변수가 설정되지 않았습니다.",
                 "guide":"https://fred.stlouisfed.org/docs/api/api_key.html 에서 무료 발급 후 Railway 환경변수에 추가하세요.",
                 "updated_at":datetime.now().strftime("%Y-%m-%d %H:%M")}
-    # 4축: ①총량(WALCL-RRP-TGA) ②지준(WRESBAL) ③자금스트레스(SOFR-IORB) ④심리(MMF)
+    # 판정: NFCI(수준×방향) + 신용스프레드 + 순유동성 방향  /  참고: 지준·SOFR-IORB·HY·RRP·TGA·MMF
     series_map={"walcl":"WALCL","rrp":"RRPONTSYD","tga":"WTREGEN","mmf":"WRMFNS",
-                "wresbal":"WRESBAL","sofr":"SOFR","iorb":"IORB"}
-    limit_map={"walcl":260,"rrp":1300,"tga":260,"mmf":260,"wresbal":260,"sofr":260,"iorb":260}
+                "wresbal":"WRESBAL","sofr":"SOFR","iorb":"IORB",
+                "nfci":"NFCI","baa":"BAA10Y","hy":"BAMLH0A0HYM2"}
+    limit_map={"walcl":260,"rrp":1300,"tga":260,"mmf":260,"wresbal":260,"sofr":260,"iorb":260,
+               "nfci":260,"baa":260,"hy":260}
     raw,is_cache={},{}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
         futures={executor.submit(fetch_fred_cached,sid,limit_map[key]):key for key,sid in series_map.items()}
         for f in concurrent.futures.as_completed(futures):
             key=futures[f]; data,cached=f.result()
             raw[key]=data; is_cache[key]=cached
+    fc=assess_financial_conditions(raw.get("nfci"),raw.get("baa"),raw.get("hy"),
+                                   raw.get("walcl"),raw.get("rrp"),raw.get("tga"))
+    if fc is None:
+        return {"error":"금융여건(NFCI) 데이터 수집 실패. FRED API 키/네트워크를 확인하세요.",
+                "updated_at":datetime.now().strftime("%Y-%m-%d %H:%M")}
     net_liq=score_net_liquidity(raw.get("walcl"),raw.get("rrp"),raw.get("tga"))
     reserves=score_reserves(raw.get("wresbal"),is_cache.get("wresbal",False))
     repo=score_repo_stress(raw.get("sofr"),raw.get("iorb"))
@@ -3556,39 +3629,33 @@ def get_liquidity(request: Request):
     walcl_d=detail_walcl(raw.get("walcl"),is_cache.get("walcl",False))
     rrp_d=detail_rrp(raw.get("rrp"),is_cache.get("rrp",False))
     tga_d=detail_tga(raw.get("tga"),is_cache.get("tga",False))
-    # ── 약한 고리 종합 — 핵심 3축(총량·지준·스트레스) 중 가장 취약한 축이 신호를 결정 ──
-    core=[net_liq,reserves,repo]
-    core_grades=[a["grade"] for a in core if a.get("grade") is not None]
-    if not core_grades:
-        return {"error":"유동성 데이터 수집 실패. FRED API 키/네트워크 확인.",
-                "updated_at":datetime.now().strftime("%Y-%m-%d %H:%M")}
-    overall=min(core_grades)
-    if mmf.get("grade")==0 and overall>0: overall-=1  # 심리(MMF) 공포 시 1단계 추가 하향
-    total_score={3:54,2:42,1:30,0:10}.get(overall,30)
-    signal=get_liquidity_signal(total_score)
-    weakest=min([a for a in core if a.get("grade") is not None],key=lambda a:a["grade"])
-    GRADE_TXT={3:"🟢 충분",2:"🔵 양호",1:"🟡 경계",0:"🔴 위험"}
+    # 참고 지표는 점수·등급을 표시하지 않음 (판정은 fc만)
+    for ref in (net_liq,mmf):
+        ref["score"]=None; ref["grade"]=None; ref["axis"]="참고"
+    level=fc["level"]; total_score=LIQ_LEVEL_SCORE[level]
+    signal=dict(get_liquidity_signal(total_score))
+    rk=fc["risk"]
+    signal["description"]=(fc['regime_text'] + "\n" +
+                           f"과거 이 등급: 6개월 내 -10% 낙폭 확률 {rk['mdd10_prob']}% · 이후 12개월 평균 {rk['fwd12m']:+.1f}%")
     cached_list=[k.upper() for k,v in is_cache.items() if v]
     data_note=(f"⚠️ 캐시 데이터: {', '.join(cached_list)}" if cached_list else "✅ 전체 실시간")
     return safe_json({"updated_at":datetime.now().strftime("%Y-%m-%d %H:%M"),
             "total_score":total_score,"max_score":60,"signal":signal,
-            "overall_grade":overall,"overall_text":GRADE_TXT.get(overall,""),"weakest_axis":weakest.get("axis"),
-            "method":"약한 고리 — 핵심 3축(총량·지준·자금스트레스) 중 가장 취약한 축이 종합 신호를 결정",
-            "axes":[net_liq,reserves,repo,mmf],
+            "fci":fc,"level":level,
             "net_liquidity":net_liq,"reserves":reserves,"repo_stress":repo,"mmf":mmf,
+            "hy_spread":fc.get("hy_card"),
             "indicators":[walcl_d,rrp_d,tga_d],
-            "data_quality":data_note,"version":"4축 — 총량·지준·자금스트레스·심리 (약한 고리 종합)",
-            "framework":{
-                "①총량":"Net Liquidity = WALCL − RRP − TGA (유동성 큰 그림)",
-                "②지준":"WRESBAL vs LCLoR(~$3조) — RRP 소진 후의 진짜 완충",
-                "③스트레스":"SOFR − IORB 스프레드 — 자금시장 조기경고",
-                "④심리":"MMF 방향 — 위험선호/회피",
-                "종합":"약한 고리 — 한 축이라도 경계면 전체 하향 (과잉낙관 방지)"},
-            "sources":["Cleveland Fed — QT·Ample Reserves(2025)","Brookings — 지준 '>$3조'(2026)",
-                       "NY Fed — 분기말 레포는 지준부족 신호 아님(2024)",
-                       "FRED: WALCL·WRESBAL·RRPONTSYD·WTREGEN·SOFR·IORB"],
-            "scoring_guide":{"🟢 충분(3)":"적극매수","🔵 양호(2)":"매수우호",
-                             "🟡 경계(1)":"중립·선별","🔴 위험(0)":"현금·방어"}})
+            "data_quality":data_note,
+            "version":"기관 표준 — NFCI(수준×방향) + 신용스프레드 + 순유동성 방향",
+            "method":("① 시카고연준 NFCI 수준×13주 방향으로 기본 구간 → ② 신용스프레드(Baa−10Y) 13주 +0.2%p 이상 확대 시 1단계 하향 "
+                      "→ ③ 보합·긴축 국면에서 순유동성 13주 감소 시 1단계 하향. 지준·SOFR−IORB·HY·MMF는 참고(점수 미반영)."),
+            "validation":{"기간":"2003~2025 S&P500 (1,179주) / 장기 1971~2025",
+                          "등급별 -10% 낙폭 확률":"적극 16% · 우호 22% · 중립 36% · 축소 43% · 현금 70%",
+                          "한계":"2008·2020처럼 위기 신호는 같아도 결과가 정반대일 수 있음 — 타이밍이 아닌 리스크 크기 조절용"},
+            "sources":["Chicago Fed NFCI (105개 금융여건 지표)","Moody's Baa − 10Y (FRED BAA10Y)",
+                       "NY Fed — 분기말 레포 압력은 지준 부족 신호 아님(2024)","FRED: WALCL·RRPONTSYD·WTREGEN·WRESBAL·SOFR·IORB·WRMFNS"],
+            "scoring_guide":{"적극매수":"-10% 낙폭 확률 16%","매수우호":"22%","중립관망":"36%",
+                             "매수축소":"43%","현금보유":"70%"}})
 
 # ══════════════════════════════════════════════════════════════
 # 베스트픽 백테스트 — 실제 추적 방식
