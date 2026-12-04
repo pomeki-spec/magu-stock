@@ -3501,10 +3501,23 @@ def get_mimo_signals(request: Request):
     try:
         conn = get_conn(); cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute("SELECT * FROM mimo_signals ORDER BY signal ASC, total_score DESC")
-        rows = [dict(r) for r in cur.fetchall()]; cur.close(); conn.close()
+        rows = [dict(r) for r in cur.fetchall()]
+        # 최신 모멘텀 점수 결합 — 모멘텀 배치(KST 07:45)가 MIMO 추출(07:00)보다 늦으므로 조회 시점에 붙임
+        cur.execute("""SELECT DISTINCT ON (ticker) ticker, momentum_score FROM momentum_cache
+                       WHERE screened_at > NOW() - INTERVAL '4 days'
+                       ORDER BY ticker, screened_at DESC""")
+        mom = {r['ticker']: r['momentum_score'] for r in cur.fetchall()}
+        cur.close(); conn.close()
         for r in rows:
             if r.get('signal_date'): r['signal_date'] = r['signal_date'].strftime('%Y-%m-%d')
             if r.get('screened_at'): r['screened_at'] = r['screened_at'].strftime('%Y-%m-%d %H:%M')
+            m = mom.get(r['ticker']); ts = r.get('total_score')
+            r['momentum_score'] = m
+            r['is_kr'] = (r.get('ticker') or '').endswith(('.KS', '.KQ'))
+            # 더블컨펌 = 종합점수 65↑ & 모멘텀 60↑
+            r['double_confirm'] = bool(ts is not None and ts >= 65 and m is not None and m >= 60)
+            # 검증(2015~2026, 처음 보는 종목 재검증 포함): 한국은 모멘텀 60↑ 신호의 위험대비수익이 약 1.8배. 미국은 효과 없음.
+            r['kr_pass'] = bool(r['is_kr'] and m is not None and m >= 60)
         return safe_json({"signals": rows, "updated_at": rows[0]['screened_at'] if rows else None})
     except Exception as e:
         logger.error(f"mimo signals GET 오류: {e}")

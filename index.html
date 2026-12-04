@@ -5956,42 +5956,57 @@ function renderMimoSignals(signals, updated) {
   if(!signals.length) { body.innerHTML = '<div class="empty" style="padding:20px;">오늘 전환 신호가 없습니다</div>'; return; }
   const isKR = (tk) => (tk||'').endsWith('.KS') || (tk||'').endsWith('.KQ');
   const fmtP = (tk,v) => v==null ? '—' : (isKR(tk) ? '₩'+Math.round(v).toLocaleString() : '$'+v.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}));
-  const scoreBadge = (sc) => {
-    if(sc==null || isNaN(sc)) return '<span style="font-size:10px;color:var(--sub);">점수 —</span>';
-    const r = Math.round(sc);
-    const col = r>=70?'#15803d':r>=55?'#2563eb':r>=40?'#ca8a04':'#64748b';
-    const bg  = r>=70?'#dcfce7':r>=55?'#dbeafe':r>=40?'#fef9c3':'#f1f5f9';
-    return `<span style="font-size:11px;font-weight:800;color:${col};background:${bg};padding:2px 7px;border-radius:999px;">종합 ${r}</span>`;
+  const pill = (txt,col,bg) => `<span style="font-size:10px;font-weight:800;color:${col};background:${bg};padding:2px 6px;border-radius:999px;white-space:nowrap;">${txt}</span>`;
+  const badges = (s) => {
+    const m = s.momentum_score, t = s.total_score;
+    const mb = m==null ? pill('모멘텀 —','#64748b','#f1f5f9')
+      : (m>=60 ? pill('모멘텀 '+Math.round(m),'#15803d','#dcfce7') : pill('모멘텀 '+Math.round(m),'#64748b','#f1f5f9'));
+    const tb = t==null ? '' : pill('종합 '+Math.round(t),'#64748b','#f1f5f9');
+    const dc = s.double_confirm ? pill('더블컨펌','#7c3aed','#ede9fe') : '';
+    return [dc,mb,tb].filter(Boolean).join(' ');
   };
-  const card = (s, rank) => {
-    const medal = rank<=3 ? ['🥇','🥈','🥉'][rank-1] : `<span style="color:var(--sub);">#${rank}</span>`;
-    return `<div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:10px;">
-      <div style="font-weight:800;font-size:15px;min-width:30px;text-align:center;">${medal}</div>
+  const card = (s, rank) => `<div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:10px;">
+      <div style="font-weight:800;font-size:12px;min-width:24px;text-align:center;color:var(--sub);">${rank?('#'+rank):''}</div>
       <div style="flex:1;min-width:0;">
         <div style="font-weight:800;color:#1d4ed8;">${s.ticker}</div>
         <div style="font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s.name||''}</div>
+        <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:3px;">${badges(s)}</div>
       </div>
       <div style="text-align:right;white-space:nowrap;">
-        <div style="margin-bottom:3px;">${scoreBadge(s.total_score)}</div>
         <div style="font-weight:700;font-size:13px;">${fmtP(s.ticker,s.price)}</div>
         <div style="font-size:10px;color:var(--sub);">${s.line_type||''} ${fmtP(s.ticker,s.line)}</div>
       </div>
     </div>`;
-  };
-  const rankSort = arr => [...arr].sort((a,b)=>(b.total_score==null?-1:b.total_score)-(a.total_score==null?-1:a.total_score));
-  const buys = rankSort(signals.filter(s=>s.signal==='Buy'));
-  const sells = rankSort(signals.filter(s=>s.signal==='Sell'));
+  const byMom = arr => [...arr].sort((a,b)=>(b.momentum_score??-1)-(a.momentum_score??-1));
+  const byTot = arr => [...arr].sort((a,b)=>(b.total_score??-1)-(a.total_score??-1));
+  const list = arr => arr.length
+    ? `<div style="display:flex;flex-direction:column;gap:8px;">${arr.map((s,i)=>card(s,i+1)).join('')}</div>`
+    : '<div class="empty" style="padding:10px;font-size:12px;">없음</div>';
+  const sub = (title,note) => `<div style="font-size:12px;font-weight:800;margin:10px 0 6px;">${title}${note?` <span style="font-weight:400;font-size:10px;color:var(--sub);">· ${note}</span>`:''}</div>`;
+  const buys   = signals.filter(s=>s.signal==='Buy');
+  const sells  = byTot(signals.filter(s=>s.signal==='Sell'));
+  const krPass = byMom(buys.filter(s=>s.kr_pass));
+  const krRest = byMom(buys.filter(s=>s.is_kr && !s.kr_pass));
+  const us     = byTot(buys.filter(s=>!s.is_kr));
   body.innerHTML = `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;" id="ms-grid">
       <div>
-        <div style="font-size:13px;font-weight:800;color:#15803d;margin-bottom:8px;">🔵 매수 전환 (${buys.length}) <span style="font-weight:400;font-size:10px;color:var(--sub);">· 종합점수 순위</span></div>
-        <div style="display:flex;flex-direction:column;gap:8px;">${buys.length?buys.map((s,i)=>card(s,i+1)).join(''):'<div class="empty" style="padding:12px;">없음</div>'}</div>
+        <div style="font-size:13px;font-weight:800;color:#15803d;margin-bottom:4px;">🔵 매수 전환 (${buys.length})</div>
+        ${sub('🇰🇷 한국 · 모멘텀 60점↑ ('+krPass.length+')','검증됨 · 모멘텀 순')}
+        ${list(krPass)}
+        ${sub('🇺🇸 미국 ('+us.length+')','검증된 선별 기준 없음 · 종합점수는 참고')}
+        ${list(us)}
+        <details style="margin-top:10px;">
+          <summary style="font-size:12px;font-weight:700;color:var(--sub);cursor:pointer;">🇰🇷 한국 · 모멘텀 60점 미만 (${krRest.length}) — 접어 둠</summary>
+          <div style="margin-top:8px;">${list(krRest)}</div>
+        </details>
       </div>
       <div>
-        <div style="font-size:13px;font-weight:800;color:#dc2626;margin-bottom:8px;">🔴 매도 전환 (${sells.length}) <span style="font-weight:400;font-size:10px;color:var(--sub);">· 종합점수 순위</span></div>
-        <div style="display:flex;flex-direction:column;gap:8px;">${sells.length?sells.map((s,i)=>card(s,i+1)).join(''):'<div class="empty" style="padding:12px;">없음</div>'}</div>
+        <div style="font-size:13px;font-weight:800;color:#dc2626;margin-bottom:8px;">🔴 매도 전환 (${sells.length}) <span style="font-weight:400;font-size:10px;color:var(--sub);">· 보유 중이면 매도</span></div>
+        ${list(sells)}
       </div>
-    </div>`;
+    </div>
+    <div style="font-size:11px;color:var(--sub);margin-top:12px;line-height:1.7;">💡 <b>한국</b>: 모멘텀 60점↑ 신호가 2015~2026년 12년 중 8년 더 나았고, 처음 보는 한국 152종목 재검증에서도 위험 대비 수익이 약 1.8배였습니다. <b>미국</b>: 모멘텀·우상향 여부 모두 효과가 확인되지 않았습니다. 종합점수(펀더멘털 포함)는 과거 재현이 안 돼 아직 미검증입니다.</div>`;
 }
 
 async function mimoScreenNow(btn) {
